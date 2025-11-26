@@ -1,71 +1,75 @@
-
 # Troubleshooting DNS
 
-- Auteur : Lambert Théo 
-- Date : 23-11-2025
-- Usage des IAGs : /
+***
+* Auteur : Lambert Théo
+* Date : 23/11/25
+* Usage des IAG : /
+* Situation : 2
 
 
 ## 1. Bug Report
 
-Un bug report permet à l'utilisateur de documenter un problème afin que ceux qui s'occuperont de le résoudre disposent de suffisamment d'informations pour pouvoir reproduire le bug dans leur propre environnement de test.  
+- **Contexte** : Bug rencontré sur GNS3 avec des machines Ubuntu.  
+- **Démarrage du labo** :  
+  - Lancer GNS3 avec le fichier fourni.  
+  - Démarrer les appareils.  
+  - Sur le serveur DHCP : `dhcpd -d`  
+  - Sur le serveur Resolver : `named -g`  
+  - Sur le serveur SOA (DNS) : `named -g`  
 
+- **Tests sur le client "direction"** :  
+  - Ping des adresses IP des appareils → fonctionne.  
+  - Ping vers 8.8.8.8 → fonctionne.  
+  - Ping vers `www.woodytoys.lab` → **échoue**, bug détecté.
 
-Il doit donc contenir les informations suivantes : 
+---
 
-- Description du système sur lequel le bug s'est produit (quel OS dans quelle version, quel logiciel dans quelle version, etc.). 
-- Les circonstances dans lesquelles le bug s'est produit (quelles étapes pour arriver au bug?  Quels inputs?)
-- Le bug observé : description du résultat obtenu par rapport au résultat normalement attendu.  
- 
 ## 2. Collecte des symptômes
 
-Après la description du bug vient la phase d'enquête.  Vous devez récolter un maximum d'indices pour faire la lumière sur le problème rencontré.  Pour cela, à vous d'utiliser les bons outils ! 
+- **Test avec nslookup** :  
 
-Dans ce rapport, pour chaque outil utilisé : 
+<img width="497" height="118" alt="Capture d'écran nslookup" src="https://github.com/user-attachments/assets/ca5ac095-3dc5-4718-b416-12dcd909f7b9" />
 
-- Nommez-le
-- Indiquez sur quelle machine (ou lien) vous l'utilisez, et avec quels paramètres 
-- Indiquez quel serait le résultat que vous obtiendriez en situation normale (= _output attendu_)
-- Donnez l'_output obtenu_ (screenshot ou output textuel selon les circonstances)
-- Indiquez ce que vous déduisez de cet output (comparaison output attendu/output obtenu + analyse) 
+- L'erreur **NXDOMAIN** signifie que le nom de domaine n'existe pas ; le serveur DNS n’a pas trouvé d’enregistrement correspondant.  
 
-### Liste des outils :
+- **Analyse du trafic avec Wireshark** :  
 
-Dans le cadre de ce cours, vous devez autant que possible utiliser systématiquement :
-- Wireshark,
-- netstat,
-- les logs du/des services concernés 
+<img width="1852" height="610" alt="Capture d'écran Wireshark" src="https://github.com/user-attachments/assets/910dcf45-1e7c-4642-ba7c-15d64b9740aa" />
 
-Selon les cas, vous pourriez aussi utiliser : 
-- ping, 
-- traceroute, 
-- ip a, 
-- dig/nslookup, 
-- affichage de fichiers systèmes, 
-- nmap, ... 
+- Observations :  
+  - Le résolveur reçoit bien la requête venant du poste **direction (192.168.0.11)**.  
+  - L’IP n’étant pas dans son cache, le résolveur interroge le SOA local pour `mail.woodytoys.lab`.  
+  - Le SOA répond **Port unreachable**.  
+  - Ensuite, le résolveur contacte un DNS externe, qui ne connaît pas l’IP → le client reçoit **NXDOMAIN**.
 
-Note : Au stade actuel, vous **ne devez toujours pas** aller **examiner les fichiers de configuration**. Ce sont vos déductions qui vous indiqueront où regarder dans les configs.  
+---
 
-## 3. Identification et description du problème 
+## 3. Identification et description du problème
 
-Sur base de vos indices, vous devriez à présent arriver à comprendre le problème.  
+- **Constat** : le résolveur ne peut pas communiquer correctement avec le SOA.  
 
-1. Décrivez et expliquez, sur base d'une synthèse des indices récoltés et des conclusions que vous en avez tiré, une hypothèse expliquant le bug observé. Il doit y avoir un lien clair entre les indices et l'hypothèse.  
+- **Raisonnement** :  
+  - Le ping vers le SOA fonctionne → problème **pas réseau/IP**.  
+  - Le résolveur envoie et reçoit bien des frames → problème **pas résolveur**.  
+  - Wireshark montre **Port unreachable** → problème sur le serveur SOA.  
 
+- **Analyse du fichier `named.conf` du SOA (/etc/bind/named.conf)** :  
 
-Exemple fictif et non technique :  
-   * Mon "bug" est la disparition du chocolat de l'armoire à friandise alors qu'il y avait une tablette complète une heure plus tôt.   
-   * J'investigue et récolte un indice : mon fils a du chocolat sur le visage
-   * Hypothèse : mon fils a mangé le chocolat.  
-Ici, le lien entre l'indice observé et l'hypothèse est assez évident. 
+<img width="812" height="531" alt="Capture d'écran named.conf" src="https://github.com/user-attachments/assets/4e9a9b99-70fc-4fe4-833d-a0468db9471c" />
 
+- Observations :  
+  - `listen-on` limité à `127.0.0.1` → le SOA **n’écoute que sur localhost**, bloque donc les requêtes du résolveur.  
+  - `allow-query` autorise les demandes, mais n’a aucun effet si `listen-on` bloque la connexion.  
 
-2. Votre hypothèse devrait vous indiquer une erreur probable dans les configurations.  Allez à présent vérifier dans les fichiers de configuration si elle est correcte.  
+## 4. Proposition de solution
 
-## 4. Proposition de solution 
-Une fois le problème identifié, il faut le corriger.  
+Le problème vient de la restriction `listen-on` limité à `127.0.0.1`.  
+Pour que le résolveur puisse interroger le SOA sur le réseau interne, il faut modifier `/etc/bind/named.conf` sur le serveur SOA pour inclure son IP interne (`192.168.0.3`).
 
-- Expliquez les changements effectués pour rétablir l'état attendu du système. 
-- Validez votre résolution :
-  * donnez les commandes à utiliser pour prouver que le bug est résolu. 
-  * montrer une preuve (screenshot) que c'est bien le cas
+<img width="802" height="561" alt="Configuration listen-on corrigée" src="https://github.com/user-attachments/assets/866007b8-f0f8-42e3-b453-f27f1efac0dd" />
+
+Après cette modification, on remarque que la résolution DNS fonctionne correctement depuis le résolveur ou le client.  
+Le test avec `nslookup mail.woodytoys.lab` renvoie désormais l’adresse IP attendue, confirmant que le bug est résolu.
+
+<img width="449" height="148" alt="image" src="https://github.com/user-attachments/assets/d9eba65f-524a-4cf1-8086-4cddb4becaea" />
+
