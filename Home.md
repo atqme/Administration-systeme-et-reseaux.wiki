@@ -3,7 +3,7 @@
 ***
 * Auteur : Lambert Théo
 * Date : 23/11/25
-* Usage des IAG : /
+* Usage des IAG : Utilisation pour mise en page.
 * Situation : 2
 
 
